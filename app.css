@@ -216,6 +216,21 @@ a.thema:hover{border-color:var(--akzent);background:var(--hover)}
 .rueckmeldung.gut b{color:var(--gut)}
 .rueckmeldung.schlecht b{color:var(--schlecht)}
 .lern-aktionen{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
+.lern-knoepfe{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:flex-end;margin-left:auto}
+
+/* Problem melden */
+.knopf.leise{background:transparent;border-color:transparent;color:var(--text-leise)}
+.knopf.leise:hover,.knopf.leise[aria-expanded="true"]{border-color:var(--linie);color:var(--akzent)}
+.melde-bereich{display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--linie);padding-top:12px;margin-top:2px}
+.melde-bereich p{margin:0}
+.melde-titel{font:700 15px/1.3 var(--font-display);color:var(--untertitel);margin:0}
+.melde-arten{display:flex;flex-wrap:wrap;gap:8px}
+.melde-status{display:flex;flex-direction:column;gap:8px;font-size:14px;overflow-wrap:anywhere}
+.melde-status:empty{display:none}
+.melde-status .gut{color:var(--gut)}
+.eingabe.melde-zeile{font-family:ui-monospace,Consolas,"Courier New",monospace;line-height:1.4;resize:vertical;
+  white-space:pre-wrap;overflow-wrap:anywhere;tab-size:3}  /* 16 px bleibt: kleiner zoomt iOS beim Antippen */
+.melde-fuss{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 .ergebnis .zahl{font-size:40px}
 .ergebnis-aktionen{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
 

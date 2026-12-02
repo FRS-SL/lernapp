@@ -3,13 +3,22 @@
    Ablauf: Prüfung → Revier → Themenübersicht → Lernen nach Thema, alle Themen gemischt oder Fehlertraining.
    Lernstand nur in diesem Browser (localStorage, jeder Zugriff in try/catch); die App startet auch ohne.
    Antworten werden bei jeder Anzeige neu gemischt (P2 Nr. 3). Bilder: width/height aus dem Register,
-   skaliert wird nur über die Breite mit height:auto (P1 Nr. 4). */
+   skaliert wird nur über die Breite mit height:auto (P1 Nr. 4).
+   „Problem melden“: Die App kopiert eine Zeile für die Meldeliste und öffnet die Liste per Link in einem neuen Tab;
+   sie selbst ruft nichts auf. Der Link kommt nur aus dem Paket (meldeliste); fehlt er, gibt es keinen Meldeknopf. */
 'use strict';
 (function () {
   const SCHLUESSEL_STAND = 'pruefungstrainer:stand:v1';
   const SCHLUESSEL_THEME = 'pruefungstrainer:theme';
   const SCHLUESSEL_ZULETZT = 'pruefungstrainer:zuletzt';
   const SCHLUESSEL_ZUGANG = 'pruefungstrainer:zugang';  // gemerkter AES-Schlüssel, nur bei „angemeldet bleiben“
+  const SCHLUESSEL_GEMELDET = 'pruefungstrainer:gemeldet:v1';  // je Frage der Tag der letzten Meldung von diesem Gerät
+  // Arten einer Meldung (Frage 28). Die Zeile hat die Spalten A–K der Meldeliste (Projektplan, „Spalten der
+  // Meldeliste“): Zeitpunkt, Art, Anmerkung (leer), Bearbeitung (leer), Kennung, Prüfung, Revier, Thema, Antwort,
+  // Option, Build. meldungen_einspielen.py liest sie über die Kopfzeile.
+  const MELDEARTEN = ['Antwort falsch', 'Mehrere Antworten richtig', 'Frage unklar', 'Rechtsstand veraltet',
+    'Bild fehlerhaft', 'Tippfehler', 'Sonstiges'];
+  const MELDELISTE_MUSTER = /^https:\/\/[a-z0-9-]+(-my)?\.sharepoint\.com\/[^\s"<>\\]+$/;  // wie in app_daten.py
   const PAKET = 'paket.bin';
   const KENNUNG = [0x50, 0x54, 0x52, 0x31];  // "PTR1"
   const KOPF = 36;
@@ -305,6 +314,10 @@
     a.meldung = h('p', { class: 'rueckmeldung', role: 'status', 'aria-live': 'polite' });
     a.weiter = h('button', { type: 'button', class: 'knopf primaer', hidden: true, onclick: weiter },
       s.pos + 1 < s.liste.length ? 'Weiter' : 'Ergebnis anzeigen');
+    const mitMelden = !!meldelisteLink();
+    a.meldeKnopf = mitMelden ? h('button', { type: 'button', class: 'knopf klein leise', 'aria-expanded': 'false',
+      'aria-controls': 'meldebereich', onclick: meldenUmschalten }, 'Problem melden') : null;
+    a.meldeBereich = mitMelden ? h('div', { class: 'melde-bereich', id: 'meldebereich', hidden: true }) : null;
 
     ersetzen(s.box,
       lernKopf(true),
@@ -321,8 +334,138 @@
         a.meldung,
         h('div', { class: 'lern-aktionen' },
           h('span', { class: 'tasten-hinweis' }, 'Tasten 1–4 oder A–D, weiter mit Enter'),
-          a.weiter)));
+          h('div', { class: 'lern-knoepfe' }, a.meldeKnopf, a.weiter)),
+        a.meldeBereich));
     if (a.gewaehlt !== null) zustandZeigen(null);
+    if (a.meldenOffen) meldeBereichZeichnen();
+  }
+
+  // ---------- Problem melden (Entscheidungslog 02.12.2026, Meldefunktion)
+  function meldelisteLink() {
+    return (D && typeof D.meldeliste === 'string' && MELDELISTE_MUSTER.test(D.meldeliste)) ? D.meldeliste : '';
+  }
+  function gemeldetAm(id) {
+    const g = jsonLesen(SCHLUESSEL_GEMELDET);
+    return (g && typeof g === 'object' && typeof g[id] === 'string') ? g[id] : '';
+  }
+  function gemeldetMerken(id, tag) {
+    let g = jsonLesen(SCHLUESSEL_GEMELDET);
+    if (!g || typeof g !== 'object' || Array.isArray(g)) g = {};
+    g[id] = tag;
+    lsSet(SCHLUESSEL_GEMELDET, JSON.stringify(g));
+  }
+  function zweistellig(n) { return (n < 10 ? '0' : '') + n; }
+  function jetztText() {
+    const d = new Date();
+    return d.getFullYear() + '-' + zweistellig(d.getMonth() + 1) + '-' + zweistellig(d.getDate()) + ' ' +
+      zweistellig(d.getHours()) + ':' + zweistellig(d.getMinutes()) + ':' + zweistellig(d.getSeconds());
+  }
+  /* Zeile der Meldeliste, Spalten A–K durch Tabulatoren getrennt; C und D bleiben leer. Kein Fragetext (P5).
+     Option: Nummer der gewählten Antwort im Paket (= Reihenfolge im Fragenbestand), nicht die Position am Bildschirm. */
+  function meldeZeile(art) {
+    const s = sitzung, a = s.aktuell, f = F[a.id];
+    const thema = (s.thema && T[s.thema]) ? T[s.thema].titel : themaDerFrage(s.p, f);
+    const gewaehlt = a.gewaehlt === null ? null : a.reihe[a.gewaehlt];
+    return [jetztText(), art, '', '', 'F-' + f.id, s.p.titel, s.r.titel, thema,
+      gewaehlt === null ? 'nicht beantwortet' : (gewaehlt === f.r ? 'richtig' : 'falsch'),
+      gewaehlt === null ? '' : String(gewaehlt + 1), D.stand]
+      .map((x) => String(x).replace(/[\t\r\n]+/g, ' ')).join('\t');
+  }
+  /* Kopieren im Klick selbst (synchron), damit der Link danach die Liste öffnen darf. */
+  function kopieren(text) {
+    const aktiv = document.activeElement;
+    const t = document.createElement('textarea');
+    t.value = text;
+    t.setAttribute('readonly', '');
+    t.setAttribute('aria-hidden', 'true');
+    t.style.position = 'fixed';
+    t.style.top = '0';
+    t.style.left = '-9999px';
+    t.style.fontSize = '12pt';
+    document.body.appendChild(t);
+    let ok = false;
+    try {
+      t.select();
+      t.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch (e) { ok = false; }
+    t.remove();
+    if (aktiv && aktiv.focus) aktiv.focus({ preventScroll: true });
+    return !!ok;
+  }
+  function meldenUmschalten() {
+    const a = sitzung && sitzung.aktuell;
+    if (!a || !a.meldeBereich) return;
+    a.meldenOffen = !a.meldenOffen;
+    if (!a.meldenOffen) a.meldeStatus = null;
+    meldeBereichZeichnen();
+    if (a.meldenOffen) {
+      const k = a.meldeBereich.querySelector('.melde-art');
+      if (k) k.focus({ preventScroll: true });
+      a.meldeBereich.scrollIntoView({ block: 'nearest' });
+    } else {
+      a.meldeKnopf.focus({ preventScroll: true });
+    }
+  }
+  function meldeBereichZeichnen() {
+    const a = sitzung.aktuell, link = meldelisteLink();
+    a.meldeKnopf.setAttribute('aria-expanded', a.meldenOffen ? 'true' : 'false');
+    a.meldeBereich.hidden = !a.meldenOffen;
+    if (!a.meldenOffen) { ersetzen(a.meldeBereich); return; }
+    const am = gemeldetAm(a.id);
+    a.meldeStatusEl = h('div', { class: 'melde-status', role: 'status', 'aria-live': 'polite' });
+    ersetzen(a.meldeBereich,
+      h('h4', { class: 'melde-titel' }, 'Problem mit dieser Frage melden'),
+      h('p', { class: 'muted' }, 'Art wählen: Die App kopiert eine Zeile und öffnet die Meldeliste in einem neuen Tab. ' +
+        'Dort die Zeile einfügen und die Anmerkung dazuschreiben. Bitte keinen Fragetext abschreiben, die Kennung genügt.'),
+      am ? h('p', { class: 'muted' }, 'Von diesem Gerät zuletzt gemeldet am ' + datum(am) + '.') : null,
+      h('div', { class: 'melde-arten' }, MELDEARTEN.map((art) => h('a', { class: 'knopf klein melde-art', href: link,
+        target: '_blank', rel: 'noopener noreferrer', onclick: (ev) => melden(art, ev) }, art))),
+      a.meldeStatusEl,
+      h('div', { class: 'melde-fuss' },
+        h('button', { type: 'button', class: 'knopf klein', onclick: meldenUmschalten }, 'Schließen')));
+    meldeStatusZeichnen(a);
+  }
+  function melden(art, ev) {
+    const a = sitzung && sitzung.aktuell;
+    if (!a) { ev.preventDefault(); return; }
+    const zeile = meldeZeile(art);
+    gemeldetMerken(a.id, zeile.slice(0, 10));
+    if (kopieren(zeile)) {
+      a.meldeStatus = { art, zeile, zustand: 'kopiert' };       // der Link öffnet die Liste
+    } else {
+      ev.preventDefault();                                       // ohne kopierte Zeile die Liste nicht öffnen
+      a.meldeStatus = { art, zeile, zustand: 'warten' };
+      const setzen = (z) => { if (a.meldeStatus && a.meldeStatus.zeile === zeile) { a.meldeStatus.zustand = z; meldeStatusZeichnen(a); } };
+      try {
+        navigator.clipboard.writeText(zeile).then(() => setzen('spaeter'), () => setzen('hand'));
+      } catch (e) { a.meldeStatus.zustand = 'hand'; }
+    }
+    setTimeout(() => meldeStatusZeichnen(a), 0);                 // nicht im Klick neu zeichnen
+  }
+  function meldeStatusZeichnen(a) {
+    const st = a.meldeStatus, el = a.meldeStatusEl, link = meldelisteLink();
+    if (!el) return;
+    if (!st) { ersetzen(el); return; }
+    const oeffnen = (text) => h('a', { class: 'knopf klein', href: link, target: '_blank', rel: 'noopener noreferrer' }, text);
+    const anleitung = 'In der Meldeliste in Spalte A der ersten freien Zeile einfügen, dann in Spalte C die Anmerkung schreiben.';
+    if (st.zustand === 'kopiert') {
+      ersetzen(el, h('p', null, h('b', { class: 'gut' }, 'Zeile kopiert (' + st.art + ').'),
+        ' Die Meldeliste öffnet sich in einem neuen Tab. ' + anleitung),
+        h('div', null, oeffnen('Meldeliste erneut öffnen')));
+    } else if (st.zustand === 'spaeter') {
+      ersetzen(el, h('p', null, h('b', { class: 'gut' }, 'Zeile kopiert (' + st.art + ').'), ' ' + anleitung),
+        h('div', null, oeffnen('Meldeliste öffnen')));
+    } else if (st.zustand === 'hand') {
+      const feld = h('textarea', { class: 'eingabe melde-zeile', rows: 4, readonly: true, 'aria-label': 'Zeile für die Meldeliste' });
+      feld.value = st.zeile;
+      feld.addEventListener('focus', () => feld.select());
+      ersetzen(el, h('p', null, h('b', null, 'Die Zeile ließ sich nicht automatisch kopieren.'),
+        ' Bitte im Feld markieren und kopieren, dann die Meldeliste öffnen. ' + anleitung), feld,
+        h('div', null, oeffnen('Meldeliste öffnen')));
+    } else {
+      ersetzen(el, h('p', { class: 'muted' }, 'Zeile wird kopiert …'));
+    }
   }
 
   function antworten(pos) {
@@ -433,6 +576,10 @@
     const s = sitzung;
     if (!s || s.fertig || !s.aktuell || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const a = s.aktuell;
+    if (a.meldenOffen) {                  // Meldebereich offen: Tasten gehören den Knöpfen darin
+      if (ev.key === 'Escape') { ev.preventDefault(); meldenUmschalten(); }
+      return;
+    }
     if (a.gewaehlt === null) {
       if (ev.key.length !== 1) return;
       let i = '1234'.indexOf(ev.key);
